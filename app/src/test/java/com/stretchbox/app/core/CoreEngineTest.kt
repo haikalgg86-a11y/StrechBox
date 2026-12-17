@@ -268,7 +268,11 @@ class CoreEngineTest {
             assertFalse(watchdog.recoverIfDirty())
 
             val failingShell = FakeShellExecutor { cmd ->
-                if (cmd.startsWith("wm density ")) ShellResult(1, "", "denied") else ShellResult(0, "", "")
+                if (cmd.startsWith("wm density ") && cmd != "wm density reset") {
+                    ShellResult(1, "", "denied")
+                } else {
+                    ShellResult(0, "", "")
+                }
             }
             val rollbackWatchdog = WatchdogManager(failingShell, dirtyStore, scope)
             val err = rollbackWatchdog.applyWithWatchdog(1080, 1440, 400, timeoutMs = 500L)
