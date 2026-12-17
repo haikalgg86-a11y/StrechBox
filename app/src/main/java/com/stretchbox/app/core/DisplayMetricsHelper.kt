@@ -1,0 +1,123 @@
+package com.stretchbox.app.core
+
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.WindowManager
+import com.stretchbox.app.shell.ShellExecutor
+import com.stretchbox.app.shell.ShizukuStatus
+import kotlin.math.roundToInt
+
+enum class RatioPreset(val label: String, val ratioWidth: Int, val ratioHeight: Int) {
+    NATIVE("Native", 0, 0),
+    RATIO_4_3("4:3", 4, 3),
+    RATIO_5_4("5:4", 5, 4),
+    RATIO_1_1("1:1", 1, 1),
+    RATIO_16_10("16:10", 16, 10),
+    CUSTOM("Custom", 0, 0),
+}
+
+data class PhysicalDisplayMetrics(
+    val width: Int,
+    val height: Int,
+    val densityDpi: Int,
+)
+
+data class TargetResolution(
+    val width: Int,
+    val height: Int,
+    val densityDpi: Int,
+)
+
+object DisplayMetricsHelper {
+    const val MIN_SCALE_PERCENT = 50
+    const val MAX_SCALE_PERCENT = 100
+    const val GPU_ALIGNMENT = 8
+
+    private val WM_SIZE_REGEX = Regex("""Physical size:\s*(\d+)\s*x\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val WM_DENSITY_REGEX = Regex("""Physical density:\s*(\d+)""", RegexOption.IGNORE_CASE)
+
+    fun parseWmSize(output: String?): Pair<Int, Int>? {
+        val match = output?.let { WM_SIZE_REGEX.find(it) } ?: return null
+        val w = match.groupValues[1].toIntOrNull() ?: return null
+        val h = match.groupValues[2].toIntOrNull() ?: return null
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    fun parseWmDensity(output: String?): Int? {
+        val match = output?.let { WM_DENSITY_REGEX.find(it) } ?: return null
+        return match.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    @Suppress("DEPRECATION")
+    fun readPhysicalMetrics(context: Context): PhysicalDisplayMetrics? {
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        val mode = display?.mode ?: return null
+        val density = DisplayMetrics.DENSITY_DEVICE_STABLE.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.densityDpi
+        if (mode.physicalWidth <= 0 || mode.physicalHeight <= 0 || density <= 0) return null
+        return PhysicalDisplayMetrics(mode.physicalWidth, mode.physicalHeight, density)
+    }
+
+    suspend fun readPhysicalMetrics(
+        shellExecutor: ShellExecutor,
+        context: Context? = null,
+    ): PhysicalDisplayMetrics? {
+        if (shellExecutor.checkStatus() == ShizukuStatus.AUTHORIZED) {
+            val sizeResult = shellExecutor.exec("wm size")
+            val densityResult = shellExecutor.exec("wm density")
+            val size = if (sizeResult.isSuccess) parseWmSize(sizeResult.stdout) else null
+            val density = if (densityResult.isSuccess) parseWmDensity(densityResult.stdout) else null
+            if (size != null && density != null) {
+                return PhysicalDisplayMetrics(size.first, size.second, density)
+            }
+        }
+        return context?.let(::readPhysicalMetrics)
+    }
+
+    fun alignToMultiple(value: Int, multiple: Int = GPU_ALIGNMENT): Int {
+        require(multiple > 0) { "Alignment multiple must be positive" }
+        return (((value + multiple / 2) / multiple) * multiple).coerceAtLeast(multiple)
+    }
+
+    fun calculateTargetResolution(
+        physical: PhysicalDisplayMetrics,
+        preset: RatioPreset,
+        scalePercent: Int = MAX_SCALE_PERCENT,
+        customWidth: Int? = null,
+        customHeight: Int? = null,
+    ): TargetResolution {
+        require(physical.width > 0 && physical.height > 0 && physical.densityDpi > 0) {
+            "Physical display metrics must be positive"
+        }
+        val scale = scalePercent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
+        val (rawWidth, rawHeight) = when (preset) {
+            RatioPreset.NATIVE -> (physical.width * scale) to (physical.height * scale)
+            RatioPreset.CUSTOM -> {
+                val baseW = customWidth?.takeIf { it > 0 } ?: physical.width
+                val baseH = customHeight?.takeIf { it > 0 } ?: physical.height
+                (baseW * scale) to (baseH * scale)
+            }
+            else -> {
+                val shortSide = minOf(physical.width, physical.height) * scale
+                val longSide = shortSide * (preset.ratioWidth.toFloat() / preset.ratioHeight.toFloat())
+                if (physical.height >= physical.width) shortSide to longSide else longSide to shortSide
+            }
+        }
+
+        val targetW = alignToMultiple(rawWidth.roundToInt())
+        val targetH = alignToMultiple(rawHeight.roundToInt())
+
+        // Scale DPI by the constraining short side so UI elements keep their physical dp size.
+        val physicalShort = minOf(physical.width, physical.height).toFloat()
+        val targetShort = minOf(targetW, targetH).toFloat()
+        val recommendedDpi = (physical.densityDpi * (targetShort / physicalShort))
+            .roundToInt()
+            .coerceIn(ResolutionValidator.MIN_DPI, ResolutionValidator.MAX_DPI)
+
+        return TargetResolution(targetW, targetH, recommendedDpi)
+    }
+}

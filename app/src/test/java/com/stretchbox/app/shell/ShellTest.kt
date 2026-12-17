@@ -1,0 +1,92 @@
+package com.stretchbox.app.shell
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+
+class ShellTest {
+
+    @Test
+    fun commandLogger_evictsOldestBeyond50Entries() {
+        val logger = CommandLogger()
+        assertTrue(logger.entries.value.isEmpty())
+
+        for (i in 0 until 65) {
+            logger.log("cmd-$i", i, "out-$i", "")
+        }
+
+        val entries = logger.entries.value
+        assertEquals(CommandLogger.MAX_ENTRIES, entries.size)
+        assertEquals("cmd-15", entries.first().command)
+        assertEquals("cmd-64", entries.last().command)
+    }
+
+    @Test
+    fun commandLogger_clearRemovesAllEntries() {
+        val logger = CommandLogger()
+        logger.log("wm size", 0, "Physical size: 1080x2400", "")
+        assertEquals(1, logger.entries.value.size)
+
+        logger.clear()
+        assertTrue(logger.entries.value.isEmpty())
+    }
+
+    @Test
+    fun commandLogger_isThreadSafeUnderConcurrentWrites() {
+        val logger = CommandLogger()
+        val threads = 8
+        val perThread = 25
+        val latch = CountDownLatch(threads)
+
+        repeat(threads) { t ->
+            thread {
+                try {
+                    repeat(perThread) { i ->
+                        logger.log("t$t-$i", 0, "", "")
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
+        latch.await()
+
+        assertEquals(CommandLogger.MAX_ENTRIES, logger.entries.value.size)
+    }
+
+    @Test
+    fun dryRunShellExecutor_logsAllShellCommandsAndReturnsSuccess() = runBlocking {
+        val logger = CommandLogger()
+        val executor = DryRunShellExecutor(logger)
+
+        assertEquals(ShizukuStatus.AUTHORIZED, executor.checkStatus())
+
+        assertTrue(executor.applySize(1080, 1440).isSuccess)
+        assertTrue(executor.applyDensity(320).isSuccess)
+        assertTrue(executor.resetSize().isSuccess)
+        assertTrue(executor.resetDensity().isSuccess)
+        assertTrue(executor.resetAll().isSuccess)
+        assertTrue(executor.setResizableFlags(true).isSuccess)
+        assertTrue(executor.setResizableFlags(false).isSuccess)
+
+        val loggedCommands = logger.entries.value.map { it.command }
+        assertEquals(
+            listOf(
+                "wm size 1080x1440",
+                "wm density 320",
+                "wm size reset",
+                "wm density reset",
+                "wm size reset",
+                "wm density reset",
+                "settings put global force_resizable_activities 1",
+                "settings put global enable_freeform_support 1",
+                "settings put global force_resizable_activities 0",
+                "settings put global enable_freeform_support 0"
+            ),
+            loggedCommands
+        )
+    }
+}
