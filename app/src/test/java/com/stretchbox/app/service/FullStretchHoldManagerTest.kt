@@ -129,7 +129,7 @@ class FullStretchHoldManagerTest {
     }
 
     @Test
-    fun `startFull falls back to centered landscape band when rotation stays portrait`() = runBlocking {
+    fun `startFull waits in portrait without resizing and hands rotation back to sensor`() = runBlocking {
         val shell = FakeShellExecutor()
         val runtime = MutableStateFlow(EngineRuntimeState())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -143,11 +143,12 @@ class FullStretchHoldManagerTest {
 
             hold.startFull("com.game.one")
 
-            // Rotation lock ignored (still portrait): wm-size landscape override applied.
-            assertTrue(shell.commands.contains("wm size 1600x720"))
-            // 720x1600 portrait, 16:10 band 720x448 centered vertically.
-            assertTrue(shell.commands.contains("am task resize 42 0 576 720 1024"))
-            assertFalse(shell.commands.contains("am task resize 42 0 0 720 1600"))
+            // Rotation lock was tried, then sensor rotation restored for the user to
+            // rotate the phone; crucially no resize and no wm-size swap while portrait.
+            assertTrue(shell.commands.contains("settings put system user_rotation 1"))
+            assertTrue(shell.commands.contains("settings put system accelerometer_rotation 1"))
+            assertFalse(shell.commands.any { it.startsWith("wm size ") })
+            assertFalse(shell.commands.any { it.startsWith("am task resize ") })
             hold.stop()
         } finally {
             scope.cancel()

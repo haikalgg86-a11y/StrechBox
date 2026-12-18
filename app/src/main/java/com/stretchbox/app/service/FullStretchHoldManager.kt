@@ -21,10 +21,12 @@ import kotlinx.coroutines.launch
  * being hidden (dragged to trash); the stretch itself is untouched by hiding the HUD.
  *
  * Freeform tasks do not drive display rotation, so landscape bounds get clamped to the
- * portrait width if the display is still portrait. Entry therefore locks rotation first
- * and waits for it to take effect; on ROMs that ignore rotation locks from shell
- * (HyperOS accepts the commands with exit=0 but never rotates) it falls back to a
- * `wm size` landscape override, which makes the logical display itself landscape.
+ * portrait width if the display is still portrait. Entry therefore tries to lock the
+ * rotation first; ROMs that ignore rotation locks from shell (HyperOS accepts the
+ * commands with exit=0 but never rotates) get sensor rotation handed back, and the
+ * loop simply waits until the display is landscape (the user holding the phone in
+ * normal landscape gaming posture) before resizing. Never `wm size`-swap here: on an
+ * unrotated portrait panel that renders the whole system tiny and letterboxed.
  */
 class FullStretchHoldManager(
     private val scope: CoroutineScope,
@@ -50,17 +52,16 @@ class FullStretchHoldManager(
             it.copy(activeProfilePackage = packageName, stretchHoldActive = true, holdPackage = packageName)
         }
         forceLandscape()
-        ensureFullResize(packageName)
+        if (isLandscapeNow()) ensureFullResize(packageName)
         job = scope.launch {
             while (isActive) {
                 delay(intervalMs)
                 if (runtimeState.value.holdPackage != packageName) break
                 // Skip iterations outside the game; the hold resumes when the game returns.
                 if (shellExecutor.findTopResumedPackage(ownPackageName) != packageName) continue
-                if (!isLandscapeNow()) {
-                    forceLandscape()
-                    continue
-                }
+                // Portrait: do nothing (no band, no tiny letterboxed resize). Sensor
+                // rotation is enabled, so once the phone is held landscape this fires.
+                if (!isLandscapeNow()) continue
                 ensureFullResize(packageName)
             }
         }
@@ -70,11 +71,7 @@ class FullStretchHoldManager(
         job?.cancel()
         job = null
         if (restoreRotation) {
-            scope.launch {
-                shellExecutor.restoreAutoRotation()
-                // Undo the wm-size fallback override if it was applied.
-                shellExecutor.resetSize()
-            }
+            scope.launch { shellExecutor.restoreAutoRotation() }
         }
         if (clearRuntime) {
             runtimeState.update { it.copy(stretchHoldActive = false, holdPackage = null) }
@@ -108,20 +105,17 @@ class FullStretchHoldManager(
     }
 
     /**
-     * Lock rotation and wait; if the display is still portrait afterwards (ROMs that
-     * silently ignore rotation locks from shell), override the logical display size
-     * to the swapped physical dimensions so it becomes landscape itself. Density is
-     * left unchanged: the short side (and therefore dp scale) stays the same.
+     * Try to lock rotation to landscape and wait for it. If the display stays portrait
+     * (HyperOS silently ignores rotation locks from shell), hand rotation back to the
+     * sensor: the hold loop then waits for the user to hold the phone landscape, which
+     * is exactly the posture that produced the working suksek result. Do NOT fall back
+     * to a `wm size` swap: unrotated, that renders the whole UI tiny and letterboxed.
      */
     private suspend fun forceLandscape() {
         shellExecutor.lockLandscapeRotation()
         awaitLandscape()
         if (isLandscapeNow()) return
-        val physical = physicalProvider() ?: PhysicalDisplayMetrics(1080, 2400, 420)
-        val overrideW = maxOf(physical.width, physical.height)
-        val overrideH = minOf(physical.width, physical.height)
-        shellExecutor.applySize(overrideW, overrideH)
-        awaitLandscape()
+        shellExecutor.restoreAutoRotation()
     }
 
     private fun isLandscapeNow(): Boolean {
