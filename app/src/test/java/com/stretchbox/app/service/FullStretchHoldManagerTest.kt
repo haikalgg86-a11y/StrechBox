@@ -143,6 +143,8 @@ class FullStretchHoldManagerTest {
 
             hold.startFull("com.game.one")
 
+            // Rotation lock ignored (still portrait): wm-size landscape override applied.
+            assertTrue(shell.commands.contains("wm size 1600x720"))
             // 720x1600 portrait, 16:10 band 720x448 centered vertically.
             assertTrue(shell.commands.contains("am task resize 42 0 576 720 1024"))
             assertFalse(shell.commands.contains("am task resize 42 0 0 720 1600"))

@@ -21,8 +21,10 @@ import kotlinx.coroutines.launch
  * being hidden (dragged to trash); the stretch itself is untouched by hiding the HUD.
  *
  * Freeform tasks do not drive display rotation, so landscape bounds get clamped to the
- * portrait width if the display is still portrait. Both entry points therefore lock the
- * display to landscape first and wait for the rotation to actually take effect.
+ * portrait width if the display is still portrait. Entry therefore locks rotation first
+ * and waits for it to take effect; on ROMs that ignore rotation locks from shell
+ * (HyperOS accepts the commands with exit=0 but never rotates) it falls back to a
+ * `wm size` landscape override, which makes the logical display itself landscape.
  */
 class FullStretchHoldManager(
     private val scope: CoroutineScope,
@@ -47,8 +49,7 @@ class FullStretchHoldManager(
         runtimeState.update {
             it.copy(activeProfilePackage = packageName, stretchHoldActive = true, holdPackage = packageName)
         }
-        shellExecutor.lockLandscapeRotation()
-        awaitLandscape()
+        forceLandscape()
         ensureFullResize(packageName)
         job = scope.launch {
             while (isActive) {
@@ -57,7 +58,7 @@ class FullStretchHoldManager(
                 // Skip iterations outside the game; the hold resumes when the game returns.
                 if (shellExecutor.findTopResumedPackage(ownPackageName) != packageName) continue
                 if (!isLandscapeNow()) {
-                    shellExecutor.lockLandscapeRotation()
+                    forceLandscape()
                     continue
                 }
                 ensureFullResize(packageName)
@@ -69,7 +70,11 @@ class FullStretchHoldManager(
         job?.cancel()
         job = null
         if (restoreRotation) {
-            scope.launch { shellExecutor.restoreAutoRotation() }
+            scope.launch {
+                shellExecutor.restoreAutoRotation()
+                // Undo the wm-size fallback override if it was applied.
+                shellExecutor.resetSize()
+            }
         }
         if (clearRuntime) {
             runtimeState.update { it.copy(stretchHoldActive = false, holdPackage = null) }
@@ -100,6 +105,23 @@ class FullStretchHoldManager(
         val targetW = maxOf(physical.width, physical.height)
         val targetH = minOf(physical.width, physical.height)
         return FreeformBounds(0, 0, targetW, targetH)
+    }
+
+    /**
+     * Lock rotation and wait; if the display is still portrait afterwards (ROMs that
+     * silently ignore rotation locks from shell), override the logical display size
+     * to the swapped physical dimensions so it becomes landscape itself. Density is
+     * left unchanged: the short side (and therefore dp scale) stays the same.
+     */
+    private suspend fun forceLandscape() {
+        shellExecutor.lockLandscapeRotation()
+        awaitLandscape()
+        if (isLandscapeNow()) return
+        val physical = physicalProvider() ?: PhysicalDisplayMetrics(1080, 2400, 420)
+        val overrideW = maxOf(physical.width, physical.height)
+        val overrideH = minOf(physical.width, physical.height)
+        shellExecutor.applySize(overrideW, overrideH)
+        awaitLandscape()
     }
 
     private fun isLandscapeNow(): Boolean {
