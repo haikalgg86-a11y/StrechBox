@@ -45,14 +45,36 @@ class FullStretchHoldManager(
 
     val isHolding: Boolean get() = runtimeState.value.holdPackage != null
 
-    suspend fun startFull(packageName: String) {
+    /** Fullscreen landscape hold (native panel aspect, e.g. 1600x720). */
+    suspend fun startFull(packageName: String) =
+        startHold(packageName, HoldKind.FULL, RatioPreset.NATIVE, 100, freeformFirst = false)
+
+    /**
+     * iPad View hold: a centered window at the profile ratio (default 4:3) spanning the
+     * full landscape height, which is what makes PUBGM render with iPad-like FOV.
+     * The task is put into freeform first, otherwise a fullscreen task ignores the
+     * centered bounds and snaps back to native.
+     */
+    suspend fun startIpad(packageName: String, preset: RatioPreset, scalePercent: Int) =
+        startHold(packageName, HoldKind.IPAD, preset, scalePercent, freeformFirst = true)
+
+    private suspend fun startHold(
+        packageName: String,
+        kind: HoldKind,
+        preset: RatioPreset,
+        scalePercent: Int,
+        freeformFirst: Boolean,
+    ) {
         stop(clearRuntime = false, restoreRotation = false)
         shellExecutor.setResizableFlags(true)
         runtimeState.update {
             it.copy(activeProfilePackage = packageName, stretchHoldActive = true, holdPackage = packageName)
         }
         forceLandscape()
-        if (isLandscapeNow()) ensureFullResize(packageName)
+        if (isLandscapeNow()) {
+            if (freeformFirst) enterFreeform(packageName)
+            ensureResize(packageName, kind, preset, scalePercent)
+        }
         job = scope.launch {
             while (isActive) {
                 delay(intervalMs)
@@ -62,9 +84,13 @@ class FullStretchHoldManager(
                 // Portrait: do nothing (no band, no tiny letterboxed resize). Sensor
                 // rotation is enabled, so once the phone is held landscape this fires.
                 if (!isLandscapeNow()) continue
-                ensureFullResize(packageName)
+                ensureResize(packageName, kind, preset, scalePercent)
             }
         }
+    }
+
+    private suspend fun enterFreeform(packageName: String) {
+        componentResolver(packageName)?.let { shellExecutor.launchFreeform(it) }
     }
 
     fun stop(clearRuntime: Boolean = true, restoreRotation: Boolean = true) {
@@ -78,15 +104,30 @@ class FullStretchHoldManager(
         }
     }
 
-    private suspend fun ensureFullResize(packageName: String) {
+    private suspend fun ensureResize(
+        packageName: String,
+        kind: HoldKind,
+        preset: RatioPreset,
+        scalePercent: Int,
+    ) {
         var taskId = shellExecutor.findTaskId(packageName)
         if (taskId == null) {
             componentResolver(packageName)?.let { shellExecutor.launchFreeform(it) }
             taskId = awaitTaskId(packageName) ?: return
         }
-        val bounds = resolveFullBounds()
+        val bounds = resolveBounds(kind, preset, scalePercent)
         shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
     }
+
+    private fun resolveBounds(kind: HoldKind, preset: RatioPreset, scalePercent: Int): FreeformBounds {
+        if (kind == HoldKind.IPAD) {
+            val physical = physicalProvider() ?: PhysicalDisplayMetrics(1080, 2400, 420)
+            return DisplayMetricsHelper.calculateLandscapeFreeformBounds(physical, preset, scalePercent)
+        }
+        return resolveFullBounds()
+    }
+
+    private enum class HoldKind { FULL, IPAD }
 
     /** Landscape physical bounds when the display is landscape; if rotation stayed
      * portrait, fall back to a centered 16:10 landscape band instead of a tall

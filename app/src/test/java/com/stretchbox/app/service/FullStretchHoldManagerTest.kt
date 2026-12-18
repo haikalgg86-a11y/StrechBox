@@ -2,6 +2,7 @@ package com.stretchbox.app.service
 
 import com.stretchbox.app.core.DisplayMetricsHelper
 import com.stretchbox.app.core.PhysicalDisplayMetrics
+import com.stretchbox.app.core.RatioPreset
 import com.stretchbox.app.data.EngineRuntimeState
 import com.stretchbox.app.shell.ShellExecutor
 import com.stretchbox.app.shell.ShellResult
@@ -46,6 +47,7 @@ class FullStretchHoldManagerTest {
         scope: CoroutineScope,
         physical: PhysicalDisplayMetrics,
         screenSizeProvider: () -> Pair<Int, Int>? = { null },
+        componentResolver: (String) -> String? = { null },
         rotationPollMs: Long = 200L,
         rotationWaitMs: Long = 2_000L,
     ) = FullStretchHoldManager(
@@ -54,7 +56,7 @@ class FullStretchHoldManagerTest {
         runtimeState = runtime,
         physicalProvider = { physical },
         ownPackageName = "com.stretchbox.app",
-        componentResolver = { null },
+        componentResolver = componentResolver,
         screenSizeProvider = screenSizeProvider,
         intervalMs = 60L,
         rotationPollMs = rotationPollMs,
@@ -126,6 +128,30 @@ class FullStretchHoldManagerTest {
         assertEquals(720 to 1600, DisplayMetricsHelper.orientSize(720, 1600, landscapeRotation = false))
         assertEquals(1600 to 720, DisplayMetricsHelper.orientSize(1600, 720, landscapeRotation = true))
         assertEquals(720 to 1600, DisplayMetricsHelper.orientSize(1600, 720, landscapeRotation = false))
+    }
+
+    @Test
+    fun `startIpad enters freeform first then applies centered 4-3 bounds at full height`() = runBlocking {
+        val shell = FakeShellExecutor()
+        val runtime = MutableStateFlow(EngineRuntimeState())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val hold = manager(
+                shell, runtime, scope, PhysicalDisplayMetrics(720, 1600, 280),
+                componentResolver = { "com.game.one/com.game.one.MainActivity" },
+            )
+
+            hold.startIpad("com.game.one", RatioPreset.RATIO_4_3, 100)
+
+            // 720x1600 panel -> landscape canvas 1600x720, 4:3 window 960x720 centered.
+            val freeformIdx = shell.commands.indexOfFirst { it.startsWith("am start --windowingMode 5") }
+            val resizeIdx = shell.commands.indexOf("am task resize 42 320 0 1280 720")
+            assertTrue("freeform entry must be sent", freeformIdx >= 0)
+            assertTrue("resize must follow freeform entry", resizeIdx > freeformIdx)
+            hold.stop()
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
