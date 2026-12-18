@@ -34,7 +34,7 @@ class FullStretchHoldManager(
     private val screenSizeProvider: () -> Pair<Int, Int>? = { null },
     private val intervalMs: Long = DEFAULT_INTERVAL_MS,
     private val rotationPollMs: Long = 200L,
-    private val rotationWaitMs: Long = 2_000L,
+    private val rotationWaitMs: Long = 3_000L,
 ) {
     @Volatile
     private var job: Job? = null
@@ -109,11 +109,15 @@ class FullStretchHoldManager(
         shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
     }
 
-    /** Landscape physical bounds when the display is landscape, else fit the current display. */
+    /** Landscape physical bounds when the display is landscape; if rotation stayed
+     * portrait, fall back to a centered 16:10 landscape band instead of a tall
+     * portrait-full window that vertically stretches the game content. */
     private fun resolveFullBounds(): FreeformBounds {
         val current = screenSizeProvider()
         if (current != null && current.first <= current.second) {
-            return FreeformBounds(0, 0, current.first, current.second)
+            return DisplayMetricsHelper.calculateFreeformBounds(
+                current.first, current.second, RatioPreset.RATIO_16_10, 100,
+            )
         }
         val physical = physicalProvider() ?: PhysicalDisplayMetrics(1080, 2400, 420)
         val targetW = maxOf(physical.width, physical.height)

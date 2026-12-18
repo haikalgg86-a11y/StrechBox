@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Surface
 import android.view.WindowManager
 import com.stretchbox.app.shell.ShellExecutor
 import com.stretchbox.app.shell.ShizukuStatus
@@ -142,6 +143,29 @@ object DisplayMetricsHelper {
             wm.defaultDisplay?.getRealSize(point)
             if (point.x > 0 && point.y > 0) point.x to point.y else null
         }
+    }
+
+    /** Swap w/h when the metrics orientation disagrees with the actual display rotation. */
+    fun orientSize(width: Int, height: Int, landscapeRotation: Boolean): Pair<Int, Int> {
+        val landscapeSize = width > height
+        return if (landscapeSize != landscapeRotation) height to width else width to height
+    }
+
+    /**
+     * Current screen size corrected by the real display rotation. Some ROMs (HyperOS)
+     * report maximumWindowMetrics in natural orientation regardless of rotation, which
+     * made landscape detection lie forever on portrait-natural panels.
+     */
+    @Suppress("DEPRECATION")
+    fun readOrientedScreenSize(context: Context): Pair<Int, Int>? {
+        val base = readCurrentScreenSize(context) ?: return null
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+            ?: return base
+        val landscapeRotation = display.rotation == Surface.ROTATION_90 ||
+            display.rotation == Surface.ROTATION_270
+        return orientSize(base.first, base.second, landscapeRotation)
     }
 
     /** Centered Freeform bounds fitting inside the current screen orientation (avoids portrait clipping). */

@@ -1,5 +1,6 @@
 package com.stretchbox.app.service
 
+import com.stretchbox.app.core.DisplayMetricsHelper
 import com.stretchbox.app.core.PhysicalDisplayMetrics
 import com.stretchbox.app.core.RatioPreset
 import com.stretchbox.app.data.EngineRuntimeState
@@ -113,6 +114,39 @@ class FullStretchHoldManagerTest {
             val resizeIdx = shell.commands.indexOf("am task resize 42 0 0 1600 720")
             assertTrue("rotation lock must be sent", rotationIdx >= 0)
             assertTrue("resize must happen after rotation lock", resizeIdx > rotationIdx)
+            hold.stop()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `orientSize swaps dims when metrics disagree with display rotation`() {
+        // HyperOS reports natural portrait metrics even after rotating to landscape.
+        assertEquals(1600 to 720, DisplayMetricsHelper.orientSize(720, 1600, landscapeRotation = true))
+        assertEquals(720 to 1600, DisplayMetricsHelper.orientSize(720, 1600, landscapeRotation = false))
+        assertEquals(1600 to 720, DisplayMetricsHelper.orientSize(1600, 720, landscapeRotation = true))
+        assertEquals(720 to 1600, DisplayMetricsHelper.orientSize(1600, 720, landscapeRotation = false))
+    }
+
+    @Test
+    fun `startFull falls back to centered landscape band when rotation stays portrait`() = runBlocking {
+        val shell = FakeShellExecutor()
+        val runtime = MutableStateFlow(EngineRuntimeState())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val hold = manager(
+                shell, runtime, scope, PhysicalDisplayMetrics(720, 1600, 280),
+                screenSizeProvider = { 720 to 1600 },
+                rotationPollMs = 30L,
+                rotationWaitMs = 90L,
+            )
+
+            hold.startFull("com.game.one")
+
+            // 720x1600 portrait, 16:10 band 720x448 centered vertically.
+            assertTrue(shell.commands.contains("am task resize 42 0 576 720 1024"))
+            assertFalse(shell.commands.contains("am task resize 42 0 0 720 1600"))
             hold.stop()
         } finally {
             scope.cancel()
