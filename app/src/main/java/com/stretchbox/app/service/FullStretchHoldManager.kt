@@ -65,29 +65,6 @@ class FullStretchHoldManager(
         }
     }
 
-    /** One-shot centered iPad window; lands in a rotated landscape display when possible. */
-    suspend fun applyIpad(packageName: String, preset: RatioPreset, scalePercent: Int) {
-        runtimeState.update { it.copy(activeProfilePackage = packageName, stretchHoldActive = true) }
-        shellExecutor.setResizableFlags(true)
-        shellExecutor.lockLandscapeRotation()
-        awaitLandscape()
-        val bounds = resolveBounds(preset, scalePercent)
-
-        var taskId = shellExecutor.findTaskId(packageName)
-        if (taskId == null) {
-            componentResolver(packageName)?.let { shellExecutor.launchFreeform(it) }
-            taskId = awaitTaskId(packageName)
-        }
-        if (taskId != null) {
-            shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
-            // Re-assert once after the transition settles (same trick as Full).
-            delay(REASSERT_DELAY_MS)
-            shellExecutor.findTaskId(packageName)?.let { freshId ->
-                shellExecutor.resizeTask(freshId, bounds.left, bounds.top, bounds.right, bounds.bottom)
-            }
-        }
-    }
-
     fun stop(clearRuntime: Boolean = true, restoreRotation: Boolean = true) {
         job?.cancel()
         job = null
@@ -125,18 +102,6 @@ class FullStretchHoldManager(
         return FreeformBounds(0, 0, targetW, targetH)
     }
 
-    private fun resolveBounds(preset: RatioPreset, scalePercent: Int): FreeformBounds {
-        val current = screenSizeProvider()
-        val physical = physicalProvider() ?: PhysicalDisplayMetrics(1080, 2400, 420)
-        return if (current == null || current.first > current.second) {
-            DisplayMetricsHelper.calculateLandscapeFreeformBounds(physical, preset, scalePercent)
-        } else {
-            // Rotation lock did not take effect: fit the portrait display instead of
-            // sending landscape bounds that the system clamps mid-screen.
-            DisplayMetricsHelper.calculateFreeformBounds(current.first, current.second, preset, scalePercent)
-        }
-    }
-
     private fun isLandscapeNow(): Boolean {
         val current = screenSizeProvider() ?: return true
         return current.first > current.second
@@ -162,6 +127,5 @@ class FullStretchHoldManager(
 
     companion object {
         const val DEFAULT_INTERVAL_MS = 2_000L
-        private const val REASSERT_DELAY_MS = 800L
     }
 }

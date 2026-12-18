@@ -2,7 +2,6 @@ package com.stretchbox.app.service
 
 import com.stretchbox.app.core.DisplayMetricsHelper
 import com.stretchbox.app.core.PhysicalDisplayMetrics
-import com.stretchbox.app.core.RatioPreset
 import com.stretchbox.app.data.EngineRuntimeState
 import com.stretchbox.app.shell.ShellExecutor
 import com.stretchbox.app.shell.ShellResult
@@ -153,21 +152,4 @@ class FullStretchHoldManagerTest {
         }
     }
 
-    @Test
-    fun `applyIpad uses physical landscape bounds and does not relaunch when task exists`() = runBlocking {
-        val shell = FakeShellExecutor()
-        val runtime = MutableStateFlow(EngineRuntimeState())
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val hold = manager(shell, runtime, scope, PhysicalDisplayMetrics(720, 1600, 320))
-
-            hold.applyIpad("com.game.one", RatioPreset.RATIO_4_3, 100)
-
-            // 720x1600 panel -> landscape 1600x720 canvas, 4:3 window 960x720 centered.
-            assertTrue(shell.commands.contains("am task resize 42 320 0 1280 720"))
-            assertFalse(shell.commands.any { it.startsWith("am start") })
-        } finally {
-            scope.cancel()
-        }
-    }
 }

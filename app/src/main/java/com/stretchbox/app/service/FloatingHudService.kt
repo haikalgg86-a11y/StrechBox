@@ -18,8 +18,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.stretchbox.app.core.RatioPreset
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -335,12 +333,11 @@ class FloatingHudService : Service() {
         app.scope.launch {
             val pkg = resolveTargetPackage(app) ?: return@launch
             lastTargetPackage = pkg
-            val profiles = app.profileRepository.profiles.first()
-            val preset = profiles[pkg]?.ratioPreset ?: RatioPreset.RATIO_4_3
-            val scale = profiles[pkg]?.scalePercent ?: 100
-            // Bounds come from the physical landscape size in the manager, not the
-            // momentary (possibly portrait lobby) screen size.
-            app.fullStretchHoldManager.applyIpad(pkg, preset, scale)
+            // Requested flow: pressing iPad (e.g. right at the loading screen) must go
+            // straight to persistent fullscreen landscape stretch and stay there across
+            // the splash -> lobby -> match activity transitions, never snapping back
+            // to the native portrait window. Same hold engine as Full.
+            app.fullStretchHoldManager.startFull(pkg)
             setMinimized(minimized = true, stretchActive = true)
         }
     }
