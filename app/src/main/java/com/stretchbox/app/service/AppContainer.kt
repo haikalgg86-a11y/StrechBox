@@ -80,6 +80,7 @@ class AppContainer private constructor(context: Context) {
         componentResolver = { pkg ->
             appContext.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()
         },
+        screenSizeProvider = { DisplayMetricsHelper.readCurrentScreenSize(appContext) },
     )
 
     init {

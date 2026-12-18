@@ -44,6 +44,17 @@ interface ShellExecutor {
         )
     }
 
+    /** Lock display rotation to landscape so freeform bounds are not clamped in portrait. */
+    suspend fun lockLandscapeRotation(): ShellResult =
+        execSequential(
+            "settings put system accelerometer_rotation 0",
+            "settings put system user_rotation 1"
+        )
+
+    /** Re-enable sensor-following rotation (call when a stretch hold ends). */
+    suspend fun restoreAutoRotation(): ShellResult =
+        exec("settings put system accelerometer_rotation 1")
+
     suspend fun launchFreeform(component: String): ShellResult =
         exec("am start --windowingMode 5 -f 0x10000000 -n $component")
 

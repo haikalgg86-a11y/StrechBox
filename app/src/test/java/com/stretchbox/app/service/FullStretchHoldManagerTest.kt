@@ -45,6 +45,9 @@ class FullStretchHoldManagerTest {
         runtime: MutableStateFlow<EngineRuntimeState>,
         scope: CoroutineScope,
         physical: PhysicalDisplayMetrics,
+        screenSizeProvider: () -> Pair<Int, Int>? = { null },
+        rotationPollMs: Long = 200L,
+        rotationWaitMs: Long = 2_000L,
     ) = FullStretchHoldManager(
         scope = scope,
         shellExecutor = shell,
@@ -52,7 +55,10 @@ class FullStretchHoldManagerTest {
         physicalProvider = { physical },
         ownPackageName = "com.stretchbox.app",
         componentResolver = { null },
+        screenSizeProvider = screenSizeProvider,
         intervalMs = 60L,
+        rotationPollMs = rotationPollMs,
+        rotationWaitMs = rotationWaitMs,
     )
 
     @Test
@@ -78,6 +84,36 @@ class FullStretchHoldManagerTest {
             val countAfterStop = shell.commands.count { it.startsWith("am task resize 42") }
             delay(180L)
             assertEquals(countAfterStop, shell.commands.count { it.startsWith("am task resize 42") })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `startFull locks landscape rotation before resizing and waits for landscape`() = runBlocking {
+        val shell = FakeShellExecutor()
+        val runtime = MutableStateFlow(EngineRuntimeState())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var sizeCalls = 0
+            val hold = manager(
+                shell, runtime, scope, PhysicalDisplayMetrics(720, 1600, 280),
+                screenSizeProvider = {
+                    sizeCalls++
+                    // Portrait for the first two polls, then the display rotates.
+                    if (sizeCalls <= 2) 720 to 1600 else 1600 to 720
+                },
+                rotationPollMs = 30L,
+                rotationWaitMs = 1_000L,
+            )
+
+            hold.startFull("com.game.one")
+
+            val rotationIdx = shell.commands.indexOf("settings put system user_rotation 1")
+            val resizeIdx = shell.commands.indexOf("am task resize 42 0 0 1600 720")
+            assertTrue("rotation lock must be sent", rotationIdx >= 0)
+            assertTrue("resize must happen after rotation lock", resizeIdx > rotationIdx)
+            hold.stop()
         } finally {
             scope.cancel()
         }
