@@ -61,4 +61,6 @@ data class EngineRuntimeState(
     val currentForegroundPackage: String? = null,
     val activeProfilePackage: String? = null,
     val stretchHoldActive: Boolean = false,
+    /** Package kept in persistent Full Stretch by FullStretchHoldManager, if any. */
+    val holdPackage: String? = null,
 )

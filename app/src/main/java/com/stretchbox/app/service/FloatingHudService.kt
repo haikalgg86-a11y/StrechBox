@@ -18,10 +18,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.stretchbox.app.core.DisplayMetricsHelper
-import com.stretchbox.app.core.PhysicalDisplayMetrics
 import com.stretchbox.app.core.RatioPreset
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,6 +34,7 @@ class FloatingHudService : Service() {
     private var hudView: View? = null
     private var expandedBar: View? = null
     private var minimizedBubble: TextView? = null
+    private var trashView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -68,13 +66,21 @@ class FloatingHudService : Service() {
         hudView?.let { view ->
             runCatching { windowManager?.removeView(view) }
         }
+        trashView?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
         hudView = null
         expandedBar = null
         minimizedBubble = null
+        trashView = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun onHudDragChanged(isDragging: Boolean, isOverTrash: Boolean) {
+        mainHandler.post { setTrashVisible(isDragging, isOverTrash) }
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachOverlay() {
@@ -116,15 +122,17 @@ class FloatingHudService : Service() {
         val dragHandle = TextView(this).apply {
             text = "≡"
             setTextColor(Color.parseColor("#A1A1AA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(4), dp(2), dp(8), dp(2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            contentDescription = "Seret untuk memindah atau buang ke sampah"
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        attachDragListener(dragHandle, root, params, onTap = null)
+        attachDragListener(dragHandle, root, params, onTap = null, onDragChanged = ::onHudDragChanged)
 
         val btnIpad = createPillButton("iPad", "#22C55E") { triggerFreeformIpad() }
         val btnFull = createPillButton("Full", "#F59E0B") { triggerFullStretchHold() }
         val btnReset = createPillButton("Reset", "#EF4444") { triggerReset() }
-        val btnMin = createPillButton("−", "#A1A1AA", trailingMarginDp = 0) { setMinimized(true) }
+        val btnMin = createPillButton("−", "#A1A1AA", trailingMarginDp = 0, fontSizeSp = 16f) { setMinimized(true) }
+        btnMin.contentDescription = "Minimize HUD"
 
         bar.addView(dragHandle)
         bar.addView(btnIpad)
@@ -137,25 +145,83 @@ class FloatingHudService : Service() {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#FAFAFA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            width = dp(32)
-            height = dp(32)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            contentDescription = "Ketuk untuk membuka kontrol HUD, seret ke sampah untuk menyembunyikan"
+            width = dp(40)
+            height = dp(40)
             visibility = View.GONE
             background = bubbleBackground(stretchActive = false)
         }
-        attachDragListener(bubble, root, params, onTap = { setMinimized(false) })
+        attachDragListener(bubble, root, params, onTap = { setMinimized(false) }, onDragChanged = ::onHudDragChanged)
 
         root.addView(bar)
         root.addView(bubble)
         expandedBar = bar
         minimizedBubble = bubble
 
+        // Trash zone shown only while dragging; dropping the HUD here hides it (stretch untouched).
+        val trash = TextView(this).apply {
+            text = "Hapus HUD"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#FAFAFA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            visibility = View.GONE
+            background = trashBackground(highlighted = false)
+        }
+        trashView = trash
+        val trashParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(28)
+        }
+
         runCatching {
             wm.addView(root, params)
             hudView = root
+            wm.addView(trash, trashParams)
         }.onFailure {
             stopSelf()
         }
+    }
+
+    private fun trashBackground(highlighted: Boolean): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(28).toFloat()
+        setColor(Color.parseColor(if (highlighted) "#EF4444" else "#CC27272A"))
+        setStroke(dp(1), Color.parseColor(if (highlighted) "#FAFAFA" else "#EF4444"))
+    }
+
+    private fun setTrashVisible(visible: Boolean, highlighted: Boolean = false) {
+        trashView?.let { trash ->
+            trash.visibility = if (visible) View.VISIBLE else View.GONE
+            if (visible) {
+                trash.text = if (highlighted) "Lepas untuk sembunyikan" else "Hapus HUD"
+                trash.background = trashBackground(highlighted)
+            }
+        }
+    }
+
+    private fun isOverTrash(params: WindowManager.LayoutParams): Boolean {
+        val metrics = resources.displayMetrics
+        val centerX = params.x + dp(20)
+        val centerY = params.y + dp(20)
+        return centerY > metrics.heightPixels - dp(170) &&
+            abs(centerX - metrics.widthPixels / 2) < dp(110)
+    }
+
+    /** Hide HUD only; Full Stretch hold (AppContainer) and native revert are untouched. */
+    private fun hideHud() {
+        val app = AppContainer.get(applicationContext)
+        app.scope.launch {
+            app.profileRepository.updateSettings { it.copy(floatingHudEnabled = false) }
+        }
+        stopSelf()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -164,6 +230,7 @@ class FloatingHudService : Service() {
         root: View,
         params: WindowManager.LayoutParams,
         onTap: (() -> Unit)?,
+        onDragChanged: ((isDragging: Boolean, isOverTrash: Boolean) -> Unit)? = null,
     ) {
         var startX = 0
         var startY = 0
@@ -187,14 +254,20 @@ class FloatingHudService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > tapSlop || abs(dy) > tapSlop) {
                         moved = true
-                        params.x = (startX + dx).coerceAtLeast(0)
-                        params.y = (startY + dy).coerceAtLeast(0)
+                        val metrics = resources.displayMetrics
+                        params.x = (startX + dx).coerceIn(0, (metrics.widthPixels - dp(48)).coerceAtLeast(0))
+                        params.y = (startY + dy).coerceIn(0, (metrics.heightPixels - dp(48)).coerceAtLeast(0))
                         runCatching { windowManager?.updateViewLayout(root, params) }
+                        onDragChanged?.invoke(true, isOverTrash(params))
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                    if (moved) {
+                        val overTrash = isOverTrash(params)
+                        onDragChanged?.invoke(false, overTrash)
+                        if (overTrash) hideHud()
+                    } else {
                         onTap?.invoke()
                     }
                     true
@@ -235,12 +308,13 @@ class FloatingHudService : Service() {
         label: String,
         hexColor: String,
         trailingMarginDp: Int = 4,
+        fontSizeSp: Float = 11f,
         onClick: () -> Unit,
     ): TextView = TextView(this).apply {
         text = label
         typeface = Typeface.MONOSPACE
         setTextColor(Color.parseColor(hexColor))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
         setPadding(dp(8), dp(4), dp(8), dp(4))
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#1A1A1F"))
@@ -264,18 +338,10 @@ class FloatingHudService : Service() {
             val profiles = app.profileRepository.profiles.first()
             val preset = profiles[pkg]?.ratioPreset ?: RatioPreset.RATIO_4_3
             val scale = profiles[pkg]?.scalePercent ?: 100
-            val (curW, curH) = currentScreenSize(app)
-            val bounds = DisplayMetricsHelper.calculateFreeformBounds(curW, curH, preset, scale)
-
-            app.runtimeState.update { it.copy(activeProfilePackage = pkg, stretchHoldActive = true) }
-            app.shellExecutor.setResizableFlags(true)
-            packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()?.let { cmp ->
-                app.shellExecutor.launchFreeform(cmp)
-            }
-            val taskId = awaitTaskId(app, pkg)
-            if (taskId != null) {
-                app.shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
-            }
+            // Bounds come from the physical landscape size in the manager, not the
+            // momentary (possibly portrait lobby) screen size.
+            app.fullStretchHoldManager.applyIpad(pkg, preset, scale)
+            setMinimized(minimized = true, stretchActive = true)
         }
     }
 
@@ -284,30 +350,9 @@ class FloatingHudService : Service() {
         app.scope.launch {
             val pkg = resolveTargetPackage(app) ?: return@launch
             lastTargetPackage = pkg
-            val (curW, curH) = currentScreenSize(app)
-            val targetW = maxOf(curW, curH)
-            val targetH = minOf(curW, curH)
-
-            app.runtimeState.update { it.copy(activeProfilePackage = pkg, stretchHoldActive = true) }
-            app.shellExecutor.setResizableFlags(true)
-
-            // Stay inside windowingMode 5 (do NOT force launchFullscreen) so UE4/HyperOS does not
-            // immediately dispatch a fullscreen relayout that snaps the game back to native ratio.
-            var taskId = app.shellExecutor.findTaskId(pkg)
-            if (taskId == null) {
-                packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()?.let { cmp ->
-                    app.shellExecutor.launchFreeform(cmp)
-                }
-                taskId = awaitTaskId(app, pkg)
-            }
-            if (taskId != null) {
-                app.shellExecutor.resizeTask(taskId, 0, 0, targetW, targetH)
-                // Re-assert once after transition settles to counter delayed HyperOS relayout.
-                delay(800L)
-                if (app.runtimeState.value.stretchHoldActive) {
-                    app.shellExecutor.resizeTask(taskId, 0, 0, targetW, targetH)
-                }
-            }
+            // Persistent hold in AppContainer scope: keeps re-asserting the resize
+            // after delayed HyperOS/PUBGM relayouts, and survives this HUD being hidden.
+            app.fullStretchHoldManager.startFull(pkg)
             setMinimized(minimized = true, stretchActive = true)
         }
     }
@@ -317,7 +362,10 @@ class FloatingHudService : Service() {
         app.scope.launch {
             val pkg = resolveTargetPackage(app)
             lastTargetPackage = null
-            app.runtimeState.update { it.copy(activeProfilePackage = null, stretchHoldActive = false) }
+            app.fullStretchHoldManager.stop(clearRuntime = false)
+            app.runtimeState.update {
+                it.copy(activeProfilePackage = null, stretchHoldActive = false, holdPackage = null)
+            }
             app.shellExecutor.setResizableFlags(false)
             if (pkg != null) {
                 packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()?.let { cmp ->
@@ -327,20 +375,6 @@ class FloatingHudService : Service() {
             app.watchdogManager.revertToNative()
             setMinimized(minimized = isMinimized, stretchActive = false)
         }
-    }
-
-    private suspend fun awaitTaskId(app: AppContainer, pkg: String): Int? {
-        repeat(3) {
-            delay(250L)
-            app.shellExecutor.findTaskId(pkg)?.let { return it }
-        }
-        return null
-    }
-
-    private fun currentScreenSize(app: AppContainer): Pair<Int, Int> {
-        DisplayMetricsHelper.readCurrentScreenSize(this)?.let { return it }
-        val physical = app.physicalMetrics.value ?: PhysicalDisplayMetrics(1080, 2400, 420)
-        return physical.width to physical.height
     }
 
     private suspend fun resolveTargetPackage(app: AppContainer): String? {

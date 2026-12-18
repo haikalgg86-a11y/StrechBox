@@ -18,12 +18,15 @@ class ResetTileService : TileService() {
         super.onClick()
         val container = AppContainer.get(applicationContext)
         container.scope.launch {
+            container.fullStretchHoldManager.stop(clearRuntime = false)
             if (container.runtimeState.value.stretchHoldActive) {
                 container.shellExecutor.setResizableFlags(false)
             }
             container.watchdogManager.revertToNative()
             container.profileRepository.updateSettings { it.copy(autoStretchEnabled = false) }
-            container.runtimeState.update { it.copy(activeProfilePackage = null, stretchHoldActive = false) }
+            container.runtimeState.update {
+                it.copy(activeProfilePackage = null, stretchHoldActive = false, holdPackage = null)
+            }
             stopService(Intent(applicationContext, AutoStretchService::class.java))
             refreshTileState(isActive = false)
         }

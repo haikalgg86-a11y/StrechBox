@@ -148,6 +148,7 @@ class AutoStretchService : Service() {
     private var isScreenOn: Boolean = true
 
     private var lastEventQueryMs: Long = 0L
+    private var lastHoldPackage: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -281,6 +282,20 @@ class AutoStretchService : Service() {
             container.runtimeState.update { it.copy(currentForegroundPackage = foregroundPkg) }
         }
 
+        // Persistent Full Stretch hold wins over profile logic: never let the decider
+        // re-apply iPad bounds over a held Full stretch (or revert it) for the same game.
+        val holdPackage = container.runtimeState.value.holdPackage
+        if (lastHoldPackage != null && holdPackage == null) {
+            // Hold ended (Reset): suppress auto re-apply until the user leaves the game,
+            // otherwise the stale decider state would immediately re-stretch.
+            decider.suppressActive()
+            lastHoldPackage = null
+        }
+        if (holdPackage != null && holdPackage == foregroundPkg) {
+            lastHoldPackage = holdPackage
+            return
+        }
+
         val action = decider.onForegroundObserved(
             foregroundPackage = foregroundPkg,
             profiles = currentProfiles,
@@ -364,11 +379,14 @@ class AutoStretchService : Service() {
             activeProfile?.triggerResizeHack == true ||
             activeProfile?.stretchMode == StretchMode.FREEFORM_IPAD
         decider.suppressActive()
+        container.fullStretchHoldManager.stop(clearRuntime = false)
         if (hadResizeHack) {
             container.shellExecutor.setResizableFlags(false)
         }
         container.watchdogManager.revertToNative()
-        container.runtimeState.update { it.copy(activeProfilePackage = null, stretchHoldActive = false) }
+        container.runtimeState.update {
+            it.copy(activeProfilePackage = null, stretchHoldActive = false, holdPackage = null)
+        }
         updateNotification(null)
     }
 

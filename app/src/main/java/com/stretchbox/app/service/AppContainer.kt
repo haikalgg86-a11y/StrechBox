@@ -71,6 +71,17 @@ class AppContainer private constructor(context: Context) {
         physicalMetricsProvider = { refreshPhysicalMetrics() },
     )
 
+    val fullStretchHoldManager: FullStretchHoldManager = FullStretchHoldManager(
+        scope = scope,
+        shellExecutor = shellExecutor,
+        runtimeState = runtimeState,
+        physicalProvider = { _physicalMetrics.value },
+        ownPackageName = appContext.packageName,
+        componentResolver = { pkg ->
+            appContext.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()
+        },
+    )
+
     init {
         scope.launch {
             profileRepository.settings.collect { settings ->

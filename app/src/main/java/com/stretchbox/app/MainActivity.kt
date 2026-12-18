@@ -151,11 +151,12 @@ class MainActivity : ComponentActivity() {
                     },
                     onResetToNative = {
                         lifecycleScope.launch {
+                            container.fullStretchHoldManager.stop(clearRuntime = false)
                             if (container.runtimeState.value.stretchHoldActive) {
                                 container.shellExecutor.setResizableFlags(false)
                             }
                             container.runtimeState.update {
-                                it.copy(activeProfilePackage = null, stretchHoldActive = false)
+                                it.copy(activeProfilePackage = null, stretchHoldActive = false, holdPackage = null)
                             }
                             container.watchdogManager.revertToNative()
                         }

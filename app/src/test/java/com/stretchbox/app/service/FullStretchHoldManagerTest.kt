@@ -1,0 +1,103 @@
+package com.stretchbox.app.service
+
+import com.stretchbox.app.core.PhysicalDisplayMetrics
+import com.stretchbox.app.core.RatioPreset
+import com.stretchbox.app.data.EngineRuntimeState
+import com.stretchbox.app.shell.ShellExecutor
+import com.stretchbox.app.shell.ShellResult
+import com.stretchbox.app.shell.ShizukuStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FullStretchHoldManagerTest {
+
+    private class FakeShellExecutor : ShellExecutor {
+        val commands = mutableListOf<String>()
+
+        override fun checkStatus(): ShizukuStatus = ShizukuStatus.AUTHORIZED
+
+        override suspend fun exec(command: String): ShellResult {
+            commands += command
+            val stdout = if (command == "dumpsys activity activities") {
+                """
+                Task{1a2b #42 type=standard}
+                  taskId=42 com.game.one/.MainActivity
+                topResumedActivity=ActivityRecord{xyz} com.game.one/com.game.one.MainActivity
+                """.trimIndent()
+            } else {
+                ""
+            }
+            return ShellResult(0, stdout, "")
+        }
+    }
+
+    private fun manager(
+        shell: FakeShellExecutor,
+        runtime: MutableStateFlow<EngineRuntimeState>,
+        scope: CoroutineScope,
+        physical: PhysicalDisplayMetrics,
+    ) = FullStretchHoldManager(
+        scope = scope,
+        shellExecutor = shell,
+        runtimeState = runtime,
+        physicalProvider = { physical },
+        ownPackageName = "com.stretchbox.app",
+        componentResolver = { null },
+        intervalMs = 60L,
+    )
+
+    @Test
+    fun `startFull keeps re-asserting resize while holding and stops on stop`() = runBlocking {
+        val shell = FakeShellExecutor()
+        val runtime = MutableStateFlow(EngineRuntimeState())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val hold = manager(shell, runtime, scope, PhysicalDisplayMetrics(1080, 2400, 440))
+
+            hold.startFull("com.game.one")
+            assertEquals("com.game.one", runtime.value.holdPackage)
+            assertTrue(runtime.value.stretchHoldActive)
+            assertTrue(shell.commands.contains("am task resize 42 0 0 2400 1080"))
+
+            delay(220L)
+            val resizeCountWhileHolding = shell.commands.count { it.startsWith("am task resize 42") }
+            assertTrue("expected repeated re-asserts, was $resizeCountWhileHolding", resizeCountWhileHolding >= 3)
+
+            hold.stop()
+            assertEquals(null, runtime.value.holdPackage)
+            delay(80L)
+            val countAfterStop = shell.commands.count { it.startsWith("am task resize 42") }
+            delay(180L)
+            assertEquals(countAfterStop, shell.commands.count { it.startsWith("am task resize 42") })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `applyIpad uses physical landscape bounds and does not relaunch when task exists`() = runBlocking {
+        val shell = FakeShellExecutor()
+        val runtime = MutableStateFlow(EngineRuntimeState())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val hold = manager(shell, runtime, scope, PhysicalDisplayMetrics(720, 1600, 320))
+
+            hold.applyIpad("com.game.one", RatioPreset.RATIO_4_3, 100)
+
+            // 720x1600 panel -> landscape 1600x720 canvas, 4:3 window 960x720 centered.
+            assertTrue(shell.commands.contains("am task resize 42 320 0 1280 720"))
+            assertFalse(shell.commands.any { it.startsWith("am start") })
+        } finally {
+            scope.cancel()
+        }
+    }
+}
