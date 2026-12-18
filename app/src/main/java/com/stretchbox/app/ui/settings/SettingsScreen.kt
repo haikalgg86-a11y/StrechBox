@@ -29,7 +29,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +55,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     LazyColumn(
@@ -211,7 +214,27 @@ fun SettingsScreen(
                 Text(
                     text = "LIVE SHELL LOG (${logs.size}/50)",
                     style = MonoStyle.copy(fontSize = 12.sp, color = StretchColors.TextSecondary),
+                    modifier = Modifier.weight(1f),
                 )
+                OutlinedButton(
+                    onClick = {
+                        // Oldest-first plain text so the whole log pastes cleanly into chat/notes.
+                        val text = logs.joinToString("\n") { entry ->
+                            buildString {
+                                append("[${timeFormatter.format(Date(entry.timestampMs))}] exit=${entry.exitCode} $ ${entry.command}")
+                                if (entry.stdout.isNotBlank()) append("\n${entry.stdout.trim()}")
+                                if (entry.stderr.isNotBlank()) append("\nstderr: ${entry.stderr.trim()}")
+                            }
+                        }
+                        clipboardManager.setText(AnnotatedString(text))
+                    },
+                    enabled = logs.isNotEmpty(),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, StretchColors.Border),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text("Copy", fontSize = 12.sp, color = StretchColors.TextPrimary)
+                }
                 OutlinedButton(
                     onClick = onClearLogs,
                     shape = RoundedCornerShape(8.dp),
