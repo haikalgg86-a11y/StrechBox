@@ -19,9 +19,12 @@ import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stretchbox.app.MainActivity
+import com.stretchbox.app.core.DisplayMetricsHelper
+import com.stretchbox.app.core.PhysicalDisplayMetrics
 import com.stretchbox.app.core.WatchdogState
 import com.stretchbox.app.data.EngineSettings
 import com.stretchbox.app.data.GameProfile
+import com.stretchbox.app.data.StretchMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,13 +43,18 @@ import kotlinx.coroutines.launch
 sealed interface TransitionAction {
     data object None : TransitionAction
     data class ApplyProfile(val profile: GameProfile) : TransitionAction
-    data class RevertToNative(val previousPackage: String, val hadResizeHack: Boolean) : TransitionAction
+    data class RevertToNative(
+        val previousPackage: String,
+        val hadResizeHack: Boolean,
+        val hadWmSize: Boolean = true,
+    ) : TransitionAction
 }
 
 class ForegroundTransitionDecider {
     var activeProfilePackage: String? = null
         private set
     private var activeResizeHackEnabled: Boolean = false
+    private var activeUsedWmSize: Boolean = true
     private var pendingLeaveSinceMs: Long? = null
     private var suppressedPackage: String? = null
 
@@ -74,7 +82,9 @@ class ForegroundTransitionDecider {
                 return TransitionAction.None
             }
             activeProfilePackage = matchingProfile.packageName
-            activeResizeHackEnabled = matchingProfile.triggerResizeHack
+            activeResizeHackEnabled =
+                matchingProfile.triggerResizeHack || matchingProfile.stretchMode == StretchMode.FREEFORM_IPAD
+            activeUsedWmSize = matchingProfile.stretchMode == StretchMode.WM_SIZE
             return TransitionAction.ApplyProfile(matchingProfile)
         }
 
@@ -91,15 +101,18 @@ class ForegroundTransitionDecider {
         }
 
         val hadResizeHack = activeResizeHackEnabled
+        val hadWmSize = activeUsedWmSize
         activeProfilePackage = null
         activeResizeHackEnabled = false
+        activeUsedWmSize = true
         pendingLeaveSinceMs = null
-        return TransitionAction.RevertToNative(activePkg, hadResizeHack)
+        return TransitionAction.RevertToNative(activePkg, hadResizeHack, hadWmSize)
     }
 
     fun clearActive() {
         activeProfilePackage = null
         activeResizeHackEnabled = false
+        activeUsedWmSize = true
         pendingLeaveSinceMs = null
         suppressedPackage = null
     }
@@ -109,6 +122,7 @@ class ForegroundTransitionDecider {
         suppressedPackage = activeProfilePackage
         activeProfilePackage = null
         activeResizeHackEnabled = false
+        activeUsedWmSize = true
         pendingLeaveSinceMs = null
     }
 }
@@ -276,11 +290,33 @@ class AutoStretchService : Service() {
         when (action) {
             TransitionAction.None -> Unit
             is TransitionAction.ApplyProfile -> applyProfile(action.profile)
-            is TransitionAction.RevertToNative -> revertProfile(action.hadResizeHack)
+            is TransitionAction.RevertToNative -> revertProfile(action.hadResizeHack, action.hadWmSize)
         }
     }
 
     private suspend fun applyProfile(profile: GameProfile) {
+        if (profile.stretchMode == StretchMode.FREEFORM_IPAD) {
+            container.shellExecutor.setResizableFlags(true)
+            val component = packageManager.getLaunchIntentForPackage(profile.packageName)?.component?.flattenToShortString()
+            if (component != null) {
+                container.shellExecutor.launchFreeform(component)
+            }
+            delay(350L)
+            val taskId = container.shellExecutor.findTaskId(profile.packageName)
+            if (taskId != null) {
+                val physical = container.physicalMetrics.value ?: PhysicalDisplayMetrics(1080, 2400, 420)
+                val bounds = DisplayMetricsHelper.calculateLandscapeFreeformBounds(
+                    physical = physical,
+                    preset = profile.ratioPreset,
+                    scalePercent = profile.scalePercent,
+                )
+                container.shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            }
+            container.runtimeState.update { it.copy(activeProfilePackage = profile.packageName) }
+            updateNotification(profile)
+            return
+        }
+
         val state = container.watchdogManager.applyProfileDirect(
             targetWidth = profile.resolutionW,
             targetHeight = profile.resolutionH,
@@ -299,20 +335,23 @@ class AutoStretchService : Service() {
         }
     }
 
-    private suspend fun revertProfile(hadResizeHack: Boolean) {
+    private suspend fun revertProfile(hadResizeHack: Boolean, hadWmSize: Boolean) {
         if (hadResizeHack) {
             container.shellExecutor.setResizableFlags(false)
         }
-        container.watchdogManager.revertToNative()
+        if (hadWmSize) {
+            container.watchdogManager.revertToNative()
+        }
         container.runtimeState.update { it.copy(activeProfilePackage = null) }
         updateNotification(null)
     }
 
     private suspend fun resetNow() {
-        val hadActiveProfile = decider.activeProfilePackage != null
         val activeProfile = decider.activeProfilePackage?.let { currentProfiles[it] }
+        val hadResizeHack = activeProfile?.triggerResizeHack == true ||
+            activeProfile?.stretchMode == StretchMode.FREEFORM_IPAD
         decider.suppressActive()
-        if (hadActiveProfile && activeProfile?.triggerResizeHack == true) {
+        if (hadResizeHack) {
             container.shellExecutor.setResizableFlags(false)
         }
         container.watchdogManager.revertToNative()
@@ -420,15 +459,15 @@ class AutoStretchService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = if (activeProfile != null) {
-            "Stretched: ${activeProfile.appName}"
-        } else {
-            "Auto-Stretch Engine Active"
+        val title = when {
+            activeProfile == null -> "Auto-Stretch Engine Active"
+            activeProfile.stretchMode == StretchMode.FREEFORM_IPAD -> "iPad View: ${activeProfile.appName}"
+            else -> "Stretched: ${activeProfile.appName}"
         }
-        val text = if (activeProfile != null) {
-            "${activeProfile.resolutionW}x${activeProfile.resolutionH} @ ${activeProfile.dpi} DPI"
-        } else {
-            "Monitoring foreground apps"
+        val text = when {
+            activeProfile == null -> "Monitoring foreground apps"
+            activeProfile.stretchMode == StretchMode.FREEFORM_IPAD -> "Freeform ${activeProfile.ratioPreset.label} • No Black Bars"
+            else -> "${activeProfile.resolutionW}x${activeProfile.resolutionH} @ ${activeProfile.dpi} DPI"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

@@ -30,6 +30,16 @@ data class TargetResolution(
     val densityDpi: Int,
 )
 
+data class FreeformBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+}
+
 object DisplayMetricsHelper {
     const val MIN_SCALE_PERCENT = 50
     const val MAX_SCALE_PERCENT = 100
@@ -119,5 +129,24 @@ object DisplayMetricsHelper {
             .coerceIn(ResolutionValidator.MIN_DPI, ResolutionValidator.MAX_DPI)
 
         return TargetResolution(targetW, targetH, recommendedDpi)
+    }
+
+    /** Centered landscape Freeform bounds for non-root iPad View without wm size letterboxing. */
+    fun calculateLandscapeFreeformBounds(
+        physical: PhysicalDisplayMetrics,
+        preset: RatioPreset,
+        scalePercent: Int = MAX_SCALE_PERCENT,
+    ): FreeformBounds {
+        val screenW = maxOf(physical.width, physical.height)
+        val screenH = minOf(physical.width, physical.height)
+        val scale = scalePercent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
+        val targetH = alignToMultiple((screenH * scale).roundToInt()).coerceIn(16, screenH)
+        val targetW = when (preset) {
+            RatioPreset.NATIVE, RatioPreset.CUSTOM -> alignToMultiple((screenW * scale).roundToInt())
+            else -> alignToMultiple((targetH * (preset.ratioWidth.toFloat() / preset.ratioHeight.toFloat())).roundToInt())
+        }.coerceIn(16, screenW)
+        val left = ((screenW - targetW) / 2).coerceAtLeast(0)
+        val top = ((screenH - targetH) / 2).coerceAtLeast(0)
+        return FreeformBounds(left, top, left + targetW, top + targetH)
     }
 }

@@ -7,6 +7,11 @@ enum class OrientationLock {
     LANDSCAPE,
 }
 
+enum class StretchMode(val label: String) {
+    FREEFORM_IPAD("Freeform iPad"),
+    WM_SIZE("WM Size"),
+}
+
 data class GameProfile(
     val packageName: String,
     val appName: String,
@@ -17,6 +22,7 @@ data class GameProfile(
     val ratioPreset: RatioPreset = RatioPreset.RATIO_4_3,
     val scalePercent: Int = 100,
     val orientationLock: OrientationLock = OrientationLock.DEFAULT,
+    val stretchMode: StretchMode = StretchMode.WM_SIZE,
     val triggerResizeHack: Boolean = false,
     val revertDelayMs: Long = 1500L,
 )

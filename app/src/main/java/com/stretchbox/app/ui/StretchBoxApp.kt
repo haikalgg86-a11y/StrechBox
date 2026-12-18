@@ -59,6 +59,7 @@ fun StretchBoxApp(
     hasUsageAccess: Boolean,
     showNotificationBanner: Boolean,
     hasNotificationPermission: Boolean,
+    hasOverlayPermission: Boolean,
     physicalMetrics: PhysicalDisplayMetrics?,
     baselineRecord: BaselineRecord?,
     watchdogState: WatchdogState,
@@ -173,6 +174,7 @@ fun StretchBoxApp(
                 )
                 StretchTab.SETTINGS -> SettingsScreen(
                     settings = settings,
+                    hasOverlayPermission = hasOverlayPermission,
                     logs = shellLogs,
                     onUpdateSettings = onUpdateSettings,
                     onClearLogs = onClearLogs,

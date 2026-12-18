@@ -1,6 +1,7 @@
 package com.stretchbox.app.service
 
 import com.stretchbox.app.data.GameProfile
+import com.stretchbox.app.data.StretchMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -161,6 +162,25 @@ class ForegroundTrackerTest {
         assertTrue(
             decider.onForegroundObserved("com.game.one", profiles, 1500L, 5_000L)
                 is TransitionAction.ApplyProfile,
+        )
+    }
+
+    @Test
+    fun `freeform iPad profile reverts without wm size reset`() {
+        val decider = ForegroundTransitionDecider()
+        val profiles = mapOf(
+            "com.tencent.ig" to gameProfile("com.tencent.ig", enabled = true, revertDelayMs = 0L)
+                .copy(stretchMode = StretchMode.FREEFORM_IPAD),
+        )
+
+        assertTrue(
+            decider.onForegroundObserved("com.tencent.ig", profiles, 1500L, 1_000L)
+                is TransitionAction.ApplyProfile,
+        )
+        val revert = decider.onForegroundObserved("com.android.launcher", profiles, 1500L, 2_000L)
+        assertEquals(
+            TransitionAction.RevertToNative("com.tencent.ig", hadResizeHack = true, hadWmSize = false),
+            revert,
         )
     }
 }

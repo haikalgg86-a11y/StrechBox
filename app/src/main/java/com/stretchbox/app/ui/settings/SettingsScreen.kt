@@ -46,6 +46,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: EngineSettings,
+    hasOverlayPermission: Boolean,
     logs: List<ShellLogEntry>,
     onUpdateSettings: ((EngineSettings) -> EngineSettings) -> Unit,
     onClearLogs: () -> Unit,
@@ -148,6 +149,31 @@ fun SettingsScreen(
                     checked = settings.dryRunMode,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(dryRunMode = checked) }
+                    },
+                )
+
+                HorizontalDivider(color = StretchColors.Border, modifier = Modifier.padding(vertical = 8.dp))
+
+                SettingSwitchRow(
+                    title = "Floating HUD (iPad / Full / Reset)",
+                    subtitle = if (hasOverlayPermission) {
+                        "Tombol melayang di dalam game untuk memicu Freeform iPad View atau expand Fullscreen."
+                    } else {
+                        "Perlu izin Tampilkan di Atas Aplikasi Lain (Overlay)."
+                    },
+                    checked = settings.floatingHudEnabled && hasOverlayPermission,
+                    onCheckedChange = { checked ->
+                        if (checked && !Settings.canDrawOverlays(context)) {
+                            val overlayIntent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}"),
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(overlayIntent) }
+                        } else {
+                            onUpdateSettings { it.copy(floatingHudEnabled = checked) }
+                        }
                     },
                 )
 

@@ -118,6 +118,7 @@ class ProfileRepository(context: Context) {
                 obj.put("ratioPreset", profile.ratioPreset.name)
                 obj.put("scalePercent", profile.scalePercent)
                 obj.put("orientationLock", profile.orientationLock.name)
+                obj.put("stretchMode", profile.stretchMode.name)
                 obj.put("triggerResizeHack", profile.triggerResizeHack)
                 obj.put("revertDelayMs", profile.revertDelayMs)
                 array.put(obj)
@@ -156,6 +157,7 @@ class ProfileRepository(context: Context) {
                         ratioPreset = parseEnum(obj.optNonNullString("ratioPreset"), RatioPreset.RATIO_4_3),
                         scalePercent = obj.optInt("scalePercent", 100),
                         orientationLock = parseEnum(obj.optNonNullString("orientationLock"), OrientationLock.DEFAULT),
+                        stretchMode = parseEnum(obj.optNonNullString("stretchMode"), StretchMode.WM_SIZE),
                         triggerResizeHack = obj.optBoolean("triggerResizeHack", false),
                         revertDelayMs = obj.optLong("revertDelayMs", 1500L),
                     ),

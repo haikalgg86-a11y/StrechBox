@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,8 +23,10 @@ import com.stretchbox.app.core.RatioPreset
 import com.stretchbox.app.data.EngineSettings
 import com.stretchbox.app.data.GameProfile
 import com.stretchbox.app.data.InstalledAppInfo
+import com.stretchbox.app.data.StretchMode
 import com.stretchbox.app.service.AppContainer
 import com.stretchbox.app.service.AutoStretchService
+import com.stretchbox.app.service.FloatingHudService
 import com.stretchbox.app.shell.ShizukuStatus
 import com.stretchbox.app.ui.StretchBoxApp
 import com.stretchbox.app.ui.theme.StretchBoxTheme
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private var shizukuStatusState by mutableStateOf(ShizukuStatus.NOT_INSTALLED)
     private var hasUsageAccessState by mutableStateOf(false)
     private var hasNotificationPermissionState by mutableStateOf(true)
+    private var hasOverlayPermissionState by mutableStateOf(false)
     private var pendingEnableAfterNotification by mutableStateOf(false)
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
@@ -95,6 +99,15 @@ class MainActivity : ComponentActivity() {
                 shizukuStatusState = container.shellExecutor.checkStatus()
             }
 
+            LaunchedEffect(settings.floatingHudEnabled, hasOverlayPermissionState) {
+                val hudIntent = Intent(this@MainActivity, FloatingHudService::class.java)
+                if (settings.floatingHudEnabled && hasOverlayPermissionState) {
+                    startService(hudIntent)
+                } else {
+                    stopService(hudIntent)
+                }
+            }
+
             val baselineRecord = remember(watchdogState, settings.dryRunMode) {
                 container.baselineStore.load()
             }
@@ -105,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     hasUsageAccess = hasUsageAccessState,
                     showNotificationBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                     hasNotificationPermission = hasNotificationPermissionState,
+                    hasOverlayPermission = hasOverlayPermissionState,
                     physicalMetrics = physicalMetrics,
                     baselineRecord = baselineRecord,
                     watchdogState = watchdogState,
@@ -160,6 +174,8 @@ class MainActivity : ComponentActivity() {
                                         dpi = target.densityDpi,
                                         ratioPreset = RatioPreset.RATIO_4_3,
                                         scalePercent = 100,
+                                        stretchMode = StretchMode.FREEFORM_IPAD,
+                                        triggerResizeHack = true,
                                         revertDelayMs = settings.defaultRevertDelayMs,
                                     ),
                                 )
@@ -205,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshPlatformStatus() {
         shizukuStatusState = container.shellExecutor.checkStatus()
         hasUsageAccessState = AutoStretchService.hasUsageStatsPermission(this)
+        hasOverlayPermissionState = Settings.canDrawOverlays(this)
         hasNotificationPermissionState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 this,

@@ -130,6 +130,13 @@ class CoreEngineTest {
         assertEquals(904, custom.width)
         assertEquals(1200, custom.height)
         assertEquals(368, custom.densityDpi)
+
+        val panel720 = PhysicalDisplayMetrics(720, 1600, 320)
+        val freeform43 = DisplayMetricsHelper.calculateLandscapeFreeformBounds(panel720, RatioPreset.RATIO_4_3, 100)
+        assertEquals(960, freeform43.width)
+        assertEquals(720, freeform43.height)
+        assertEquals(320, freeform43.left)
+        assertEquals(0, freeform43.top)
     }
 
     @Test

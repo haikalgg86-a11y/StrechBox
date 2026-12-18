@@ -384,6 +384,16 @@ fun LabScreen(
             )
         }
 
+        if (selectedPreset != RatioPreset.NATIVE) {
+            HairlineCard(borderColor = StretchColors.WatchdogAmber.copy(alpha = 0.6f)) {
+                Text(
+                    text = "Info Non-Root: Test 15 Detik memakai wm size sehingga SurfaceFlinger tetap mengunci rasio (muncul bar hitam di sisi layar). Untuk PUBGM iPad View tanpa bar hitam, gunakan mode Freeform iPad di tab Games + aktifkan Floating HUD di Settings.",
+                    fontSize = 12.sp,
+                    color = StretchColors.TextSecondary,
+                )
+            }
+        }
+
         val isPending = watchdogState is WatchdogState.PendingConfirmation ||
             watchdogState is WatchdogState.Reverting
         Button(

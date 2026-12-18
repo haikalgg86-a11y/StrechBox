@@ -83,10 +83,27 @@ class ShellTest {
                 "wm density reset",
                 "settings put global force_resizable_activities 1",
                 "settings put global enable_freeform_support 1",
+                "settings put global enable_non_resizable_multi_window 1",
                 "settings put global force_resizable_activities 0",
-                "settings put global enable_freeform_support 0"
+                "settings put global enable_freeform_support 0",
+                "settings put global enable_non_resizable_multi_window 0"
             ),
             loggedCommands
         )
+    }
+
+    @Test
+    fun parseTaskIdForPackage_extractsMatchingTaskIdFromDumpsys() {
+        val sample = """
+            Display #0 (activities from top to bottom):
+              * Task{abc123 #42 type=standard A=10234:com.android.launcher}
+                * Hist #0: ActivityRecord{111 u0 com.android.launcher/.Launcher t42}
+              * Task{def456 #108 type=freeform A=10399:com.tencent.ig}
+                * Hist #0: ActivityRecord{222 u0 com.tencent.ig/com.epicgames.ue4.SplashActivity t108}
+        """.trimIndent()
+
+        assertEquals(108, ShellExecutor.parseTaskIdForPackage(sample, "com.tencent.ig"))
+        assertEquals(42, ShellExecutor.parseTaskIdForPackage(sample, "com.android.launcher"))
+        assertEquals(null, ShellExecutor.parseTaskIdForPackage(sample, "com.missing.app"))
     }
 }

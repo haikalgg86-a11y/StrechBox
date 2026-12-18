@@ -57,6 +57,7 @@ import com.stretchbox.app.core.ResolutionValidator
 import com.stretchbox.app.data.GameProfile
 import com.stretchbox.app.data.InstalledAppInfo
 import com.stretchbox.app.data.OrientationLock
+import com.stretchbox.app.data.StretchMode
 import com.stretchbox.app.ui.theme.HairlineCard
 import com.stretchbox.app.ui.theme.MonoStyle
 import com.stretchbox.app.ui.theme.StretchColors
@@ -293,7 +294,11 @@ private fun AppProfileRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (profile != null) {
-                    val badgeText = "${profile.ratioPreset.label} • ${profile.resolutionW}×${profile.resolutionH} • ${profile.dpi} DPI"
+                    val badgeText = if (profile.stretchMode == StretchMode.FREEFORM_IPAD) {
+                        "Freeform iPad • ${profile.ratioPreset.label} • ${profile.scalePercent}%"
+                    } else {
+                        "${profile.ratioPreset.label} • ${profile.resolutionW}×${profile.resolutionH} • ${profile.dpi} DPI"
+                    }
                     Box(
                         modifier = Modifier
                             .padding(top = 2.dp)
@@ -371,6 +376,9 @@ private fun ProfileConfigSheet(
     }
     var orientationLock by remember(app.packageName) {
         mutableStateOf(existingProfile?.orientationLock ?: OrientationLock.DEFAULT)
+    }
+    var stretchMode by remember(app.packageName) {
+        mutableStateOf(existingProfile?.stretchMode ?: StretchMode.FREEFORM_IPAD)
     }
     var triggerResizeHack by remember(app.packageName) {
         mutableStateOf(existingProfile?.triggerResizeHack ?: false)
@@ -450,6 +458,29 @@ private fun ProfileConfigSheet(
                     ),
                 )
             }
+
+            Text(
+                text = "MODE STRETCH",
+                style = MonoStyle.copy(fontSize = 11.sp, color = StretchColors.TextSecondary),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StretchMode.entries.forEach { mode ->
+                    FilterTabChip(
+                        label = mode.label,
+                        selected = stretchMode == mode,
+                        onClick = { stretchMode = mode },
+                    )
+                }
+            }
+            Text(
+                text = if (stretchMode == StretchMode.FREEFORM_IPAD) {
+                    "Tanpa wm size (bebas bar hitam). Memaksa jendela game ke rasio iPad View via Freeform + bisa diperbesar lewat Floating HUD."
+                } else {
+                    "Mengubah wm size & wm density sistem (rasio non-panel akan memunculkan bar hitam pada non-root Android)."
+                },
+                fontSize = 11.sp,
+                color = if (stretchMode == StretchMode.FREEFORM_IPAD) StretchColors.ActiveGreen else StretchColors.WatchdogAmber,
+            )
 
             Text(
                 text = "RASIO",
@@ -689,6 +720,7 @@ private fun ProfileConfigSheet(
                                 ratioPreset = ratioPreset,
                                 scalePercent = scalePercent,
                                 orientationLock = orientationLock,
+                                stretchMode = stretchMode,
                                 triggerResizeHack = triggerResizeHack,
                                 revertDelayMs = revertDelayMs,
                             ),

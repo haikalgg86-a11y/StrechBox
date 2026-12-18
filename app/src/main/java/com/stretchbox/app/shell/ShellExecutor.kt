@@ -39,8 +39,51 @@ interface ShellExecutor {
         val value = if (enabled) 1 else 0
         return execSequential(
             "settings put global force_resizable_activities $value",
-            "settings put global enable_freeform_support $value"
+            "settings put global enable_freeform_support $value",
+            "settings put global enable_non_resizable_multi_window $value"
         )
+    }
+
+    suspend fun launchFreeform(component: String): ShellResult =
+        exec("am start --windowingMode 5 -f 0x10000000 -n $component")
+
+    suspend fun launchFullscreen(component: String): ShellResult =
+        exec("am start --windowingMode 1 -f 0x10000000 -n $component")
+
+    suspend fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): ShellResult =
+        execSequential(
+            "am task resizeable $taskId 3",
+            "am task resize $taskId $left $top $right $bottom"
+        )
+
+    suspend fun findTaskId(packageName: String): Int? {
+        val result = exec("dumpsys activity activities")
+        if (!result.isSuccess) return null
+        return parseTaskIdForPackage(result.stdout, packageName)
+    }
+
+    companion object {
+        private val TASK_LINE_REGEX = Regex("""Task\{[^}]*#(\d+)\b[^}]*\}""")
+        private val TASK_ID_REGEX = Regex("""\btaskId[=:](\d+)\b""")
+
+        fun parseTaskIdForPackage(dumpsysOutput: String?, packageName: String): Int? {
+            if (dumpsysOutput.isNullOrBlank() || packageName.isBlank()) return null
+            var currentTaskId: Int? = null
+            for (line in dumpsysOutput.lineSequence()) {
+                TASK_LINE_REGEX.find(line)?.let { match ->
+                    currentTaskId = match.groupValues[1].toIntOrNull()
+                }
+                TASK_ID_REGEX.find(line)?.let { match ->
+                    if (line.contains(packageName)) {
+                        return match.groupValues[1].toIntOrNull()
+                    }
+                }
+                if (line.contains(packageName) && currentTaskId != null) {
+                    return currentTaskId
+                }
+            }
+            return null
+        }
     }
 }
 

@@ -20,6 +20,7 @@ class ProfileRepositoryTest {
                 ratioPreset = RatioPreset.RATIO_4_3,
                 scalePercent = 85,
                 orientationLock = OrientationLock.LANDSCAPE,
+                stretchMode = StretchMode.FREEFORM_IPAD,
                 triggerResizeHack = true,
                 revertDelayMs = 2000L,
             ),
