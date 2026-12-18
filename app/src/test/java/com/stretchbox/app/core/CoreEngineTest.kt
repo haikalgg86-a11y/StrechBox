@@ -137,6 +137,14 @@ class CoreEngineTest {
         assertEquals(720, freeform43.height)
         assertEquals(320, freeform43.left)
         assertEquals(0, freeform43.top)
+
+        // Portrait screen must keep window inside 720x1600 so it never clips off the right edge.
+        // 720 / (4/3) = 540 -> aligned to multiple of 8 = 544.
+        val portrait43 = DisplayMetricsHelper.calculateFreeformBounds(720, 1600, RatioPreset.RATIO_4_3, 100)
+        assertEquals(0, portrait43.left)
+        assertEquals(720, portrait43.right)
+        assertEquals(544, portrait43.height)
+        assertTrue(portrait43.top >= 0 && portrait43.bottom <= 1600)
     }
 
     @Test

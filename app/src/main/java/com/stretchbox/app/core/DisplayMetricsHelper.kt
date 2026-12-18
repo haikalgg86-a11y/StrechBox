@@ -131,22 +131,62 @@ object DisplayMetricsHelper {
         return TargetResolution(targetW, targetH, recommendedDpi)
     }
 
+    @Suppress("DEPRECATION")
+    fun readCurrentScreenSize(context: Context): Pair<Int, Int>? {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            if (bounds.width() > 0 && bounds.height() > 0) bounds.width() to bounds.height() else null
+        } else {
+            val point = android.graphics.Point()
+            wm.defaultDisplay?.getRealSize(point)
+            if (point.x > 0 && point.y > 0) point.x to point.y else null
+        }
+    }
+
+    /** Centered Freeform bounds fitting inside the current screen orientation (avoids portrait clipping). */
+    fun calculateFreeformBounds(
+        screenWidth: Int,
+        screenHeight: Int,
+        preset: RatioPreset,
+        scalePercent: Int = MAX_SCALE_PERCENT,
+    ): FreeformBounds {
+        val safeW = screenWidth.coerceAtLeast(16)
+        val safeH = screenHeight.coerceAtLeast(16)
+        val scale = scalePercent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
+        val (targetW, targetH) = when (preset) {
+            RatioPreset.NATIVE, RatioPreset.CUSTOM -> {
+                alignToMultiple((safeW * scale).roundToInt()).coerceIn(16, safeW) to
+                    alignToMultiple((safeH * scale).roundToInt()).coerceIn(16, safeH)
+            }
+            else -> {
+                val ratio = preset.ratioWidth.toFloat() / preset.ratioHeight.toFloat()
+                if (safeW >= safeH) {
+                    val h = alignToMultiple((safeH * scale).roundToInt()).coerceIn(16, safeH)
+                    val w = alignToMultiple((h * ratio).roundToInt()).coerceIn(16, safeW)
+                    w to h
+                } else {
+                    // Portrait: keep width within screen so window never clips off the right edge.
+                    val w = alignToMultiple((safeW * scale).roundToInt()).coerceIn(16, safeW)
+                    val h = alignToMultiple((w / ratio).roundToInt()).coerceIn(16, safeH)
+                    w to h
+                }
+            }
+        }
+        val left = ((safeW - targetW) / 2).coerceAtLeast(0)
+        val top = ((safeH - targetH) / 2).coerceAtLeast(0)
+        return FreeformBounds(left, top, left + targetW, top + targetH)
+    }
+
     /** Centered landscape Freeform bounds for non-root iPad View without wm size letterboxing. */
     fun calculateLandscapeFreeformBounds(
         physical: PhysicalDisplayMetrics,
         preset: RatioPreset,
         scalePercent: Int = MAX_SCALE_PERCENT,
-    ): FreeformBounds {
-        val screenW = maxOf(physical.width, physical.height)
-        val screenH = minOf(physical.width, physical.height)
-        val scale = scalePercent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
-        val targetH = alignToMultiple((screenH * scale).roundToInt()).coerceIn(16, screenH)
-        val targetW = when (preset) {
-            RatioPreset.NATIVE, RatioPreset.CUSTOM -> alignToMultiple((screenW * scale).roundToInt())
-            else -> alignToMultiple((targetH * (preset.ratioWidth.toFloat() / preset.ratioHeight.toFloat())).roundToInt())
-        }.coerceIn(16, screenW)
-        val left = ((screenW - targetW) / 2).coerceAtLeast(0)
-        val top = ((screenH - targetH) / 2).coerceAtLeast(0)
-        return FreeformBounds(left, top, left + targetW, top + targetH)
-    }
+    ): FreeformBounds = calculateFreeformBounds(
+        screenWidth = maxOf(physical.width, physical.height),
+        screenHeight = minOf(physical.width, physical.height),
+        preset = preset,
+        scalePercent = scalePercent,
+    )
 }

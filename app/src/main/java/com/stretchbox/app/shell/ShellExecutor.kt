@@ -62,9 +62,16 @@ interface ShellExecutor {
         return parseTaskIdForPackage(result.stdout, packageName)
     }
 
+    suspend fun findTopResumedPackage(excludePackage: String): String? {
+        val result = exec("dumpsys activity activities")
+        if (!result.isSuccess) return null
+        return parseTopResumedPackage(result.stdout, excludePackage)
+    }
+
     companion object {
         private val TASK_LINE_REGEX = Regex("""Task\{[^}]*#(\d+)\b[^}]*\}""")
         private val TASK_ID_REGEX = Regex("""\btaskId[=:](\d+)\b""")
+        private val RESUMED_PKG_REGEX = Regex("""(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\n]*\s([a-zA-Z0-9_.]+)/[a-zA-Z0-9_.$]+""")
 
         fun parseTaskIdForPackage(dumpsysOutput: String?, packageName: String): Int? {
             if (dumpsysOutput.isNullOrBlank() || packageName.isBlank()) return null
@@ -80,6 +87,17 @@ interface ShellExecutor {
                 }
                 if (line.contains(packageName) && currentTaskId != null) {
                     return currentTaskId
+                }
+            }
+            return null
+        }
+
+        fun parseTopResumedPackage(dumpsysOutput: String?, excludePackage: String): String? {
+            if (dumpsysOutput.isNullOrBlank()) return null
+            for (match in RESUMED_PKG_REGEX.findAll(dumpsysOutput)) {
+                val pkg = match.groupValues[1]
+                if (pkg.isNotBlank() && pkg != excludePackage && !pkg.startsWith("com.android.systemui")) {
+                    return pkg
                 }
             }
             return null

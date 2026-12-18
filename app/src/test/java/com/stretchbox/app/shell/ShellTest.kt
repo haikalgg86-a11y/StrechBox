@@ -106,4 +106,18 @@ class ShellTest {
         assertEquals(42, ShellExecutor.parseTaskIdForPackage(sample, "com.android.launcher"))
         assertEquals(null, ShellExecutor.parseTaskIdForPackage(sample, "com.missing.app"))
     }
+
+    @Test
+    fun parseTopResumedPackage_skipsSelfAndSystemUi() {
+        val sample = """
+            topResumedActivity=ActivityRecord{11 u0 com.stretchbox.app/.MainActivity t10}
+            mResumedActivity: ActivityRecord{22 u0 com.android.systemui/.StatusBar t11}
+            ResumedActivity: ActivityRecord{33 u0 com.tencent.ig/com.epicgames.ue4.SplashActivity t108}
+        """.trimIndent()
+
+        assertEquals(
+            "com.tencent.ig",
+            ShellExecutor.parseTopResumedPackage(sample, "com.stretchbox.app"),
+        )
+    }
 }

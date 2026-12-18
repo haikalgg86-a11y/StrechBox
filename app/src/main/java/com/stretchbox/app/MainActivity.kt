@@ -30,6 +30,7 @@ import com.stretchbox.app.service.FloatingHudService
 import com.stretchbox.app.shell.ShizukuStatus
 import com.stretchbox.app.ui.StretchBoxApp
 import com.stretchbox.app.ui.theme.StretchBoxTheme
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
@@ -149,7 +150,15 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onResetToNative = {
-                        lifecycleScope.launch { container.watchdogManager.revertToNative() }
+                        lifecycleScope.launch {
+                            if (container.runtimeState.value.stretchHoldActive) {
+                                container.shellExecutor.setResizableFlags(false)
+                            }
+                            container.runtimeState.update {
+                                it.copy(activeProfilePackage = null, stretchHoldActive = false)
+                            }
+                            container.watchdogManager.revertToNative()
+                        }
                     },
                     onRefreshApps = ::scanApps,
                     onToggleProfileEnabled = { app, enabled ->

@@ -60,4 +60,5 @@ data class EngineRuntimeState(
     val isScreenOn: Boolean = true,
     val currentForegroundPackage: String? = null,
     val activeProfilePackage: String? = null,
+    val stretchHoldActive: Boolean = false,
 )

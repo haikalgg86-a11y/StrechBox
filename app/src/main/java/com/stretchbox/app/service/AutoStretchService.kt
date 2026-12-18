@@ -301,16 +301,24 @@ class AutoStretchService : Service() {
             if (component != null) {
                 container.shellExecutor.launchFreeform(component)
             }
-            delay(350L)
-            val taskId = container.shellExecutor.findTaskId(profile.packageName)
-            if (taskId != null) {
+            var taskId: Int? = null
+            repeat(3) {
+                delay(300L)
+                taskId = container.shellExecutor.findTaskId(profile.packageName)
+                if (taskId != null) return@repeat
+            }
+            val resolvedTaskId = taskId
+            if (resolvedTaskId != null) {
                 val physical = container.physicalMetrics.value ?: PhysicalDisplayMetrics(1080, 2400, 420)
-                val bounds = DisplayMetricsHelper.calculateLandscapeFreeformBounds(
-                    physical = physical,
+                val (curW, curH) = DisplayMetricsHelper.readCurrentScreenSize(this)
+                    ?: (physical.width to physical.height)
+                val bounds = DisplayMetricsHelper.calculateFreeformBounds(
+                    screenWidth = curW,
+                    screenHeight = curH,
                     preset = profile.ratioPreset,
                     scalePercent = profile.scalePercent,
                 )
-                container.shellExecutor.resizeTask(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+                container.shellExecutor.resizeTask(resolvedTaskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
             }
             container.runtimeState.update { it.copy(activeProfilePackage = profile.packageName) }
             updateNotification(profile)
@@ -336,6 +344,10 @@ class AutoStretchService : Service() {
     }
 
     private suspend fun revertProfile(hadResizeHack: Boolean, hadWmSize: Boolean) {
+        // Never undo resizable flags or revert while the user holds Freeform/Full stretch via Floating HUD.
+        if (container.runtimeState.value.stretchHoldActive) {
+            return
+        }
         if (hadResizeHack) {
             container.shellExecutor.setResizableFlags(false)
         }
@@ -348,14 +360,15 @@ class AutoStretchService : Service() {
 
     private suspend fun resetNow() {
         val activeProfile = decider.activeProfilePackage?.let { currentProfiles[it] }
-        val hadResizeHack = activeProfile?.triggerResizeHack == true ||
+        val hadResizeHack = container.runtimeState.value.stretchHoldActive ||
+            activeProfile?.triggerResizeHack == true ||
             activeProfile?.stretchMode == StretchMode.FREEFORM_IPAD
         decider.suppressActive()
         if (hadResizeHack) {
             container.shellExecutor.setResizableFlags(false)
         }
         container.watchdogManager.revertToNative()
-        container.runtimeState.update { it.copy(activeProfilePackage = null) }
+        container.runtimeState.update { it.copy(activeProfilePackage = null, stretchHoldActive = false) }
         updateNotification(null)
     }
 
