@@ -31,10 +31,22 @@ class CommandLogger {
             if (buffer.size >= MAX_ENTRIES) {
                 buffer.removeFirst()
             }
-            buffer.addLast(ShellLogEntry(timestampMs, command, exitCode, stdout, stderr))
+            buffer.addLast(
+                ShellLogEntry(timestampMs, command, exitCode, capOutput(stdout), capOutput(stderr))
+            )
             _entries.value = buffer.toList()
         }
     }
+
+    // dumpsys stdout can be tens of KB per entry; capping keeps the log (and any
+    // clipboard copy of it) far below the Binder transaction limit that would
+    // otherwise crash the app with TransactionTooLargeException.
+    private fun capOutput(text: String): String =
+        if (text.length <= MAX_OUTPUT_CHARS) {
+            text
+        } else {
+            text.take(HEAD_CHARS) + TRUNCATED_MARKER + text.takeLast(TAIL_CHARS)
+        }
 
     fun clear() {
         synchronized(lock) {
@@ -45,5 +57,9 @@ class CommandLogger {
 
     companion object {
         const val MAX_ENTRIES = 50
+        const val MAX_OUTPUT_CHARS = 4_000
+        private const val HEAD_CHARS = 1_500
+        private const val TAIL_CHARS = 1_500
+        private const val TRUNCATED_MARKER = "\n...[truncated]...\n"
     }
 }

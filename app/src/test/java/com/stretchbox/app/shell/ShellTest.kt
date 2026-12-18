@@ -25,6 +25,20 @@ class ShellTest {
     }
 
     @Test
+    fun commandLogger_capsHugeOutputKeepingHeadAndTail() {
+        val logger = CommandLogger()
+        val huge = "H".repeat(3_000) + "MIDDLE" + "T".repeat(3_000)
+        logger.log("dumpsys activity activities", 0, huge, huge)
+
+        val entry = logger.entries.value.single()
+        assertTrue(entry.stdout.length <= CommandLogger.MAX_OUTPUT_CHARS + 32)
+        assertTrue(entry.stdout.startsWith("HHH"))
+        assertTrue(entry.stdout.contains("truncated"))
+        assertTrue(entry.stdout.endsWith("TTT"))
+        assertTrue(entry.stderr.length <= CommandLogger.MAX_OUTPUT_CHARS + 32)
+    }
+
+    @Test
     fun commandLogger_clearRemovesAllEntries() {
         val logger = CommandLogger()
         logger.log("wm size", 0, "Physical size: 1080x2400", "")

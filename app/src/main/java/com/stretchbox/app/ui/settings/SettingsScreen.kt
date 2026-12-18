@@ -45,6 +45,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val MAX_COPY_CHARS = 100_000
+private const val SMALL_COPY_CHARS = 20_000
+
 @Composable
 fun SettingsScreen(
     settings: EngineSettings,
@@ -226,7 +229,15 @@ fun SettingsScreen(
                                 if (entry.stderr.isNotBlank()) append("\nstderr: ${entry.stderr.trim()}")
                             }
                         }
-                        clipboardManager.setText(AnnotatedString(text))
+                        // Clipboard Binder transactions cap at ~1MB and throw on the
+                        // main thread (force-close); bound the size and never crash.
+                        val bounded = text.take(MAX_COPY_CHARS)
+                        runCatching { clipboardManager.setText(AnnotatedString(bounded)) }
+                            .onFailure {
+                                runCatching {
+                                    clipboardManager.setText(AnnotatedString(bounded.take(SMALL_COPY_CHARS)))
+                                }
+                            }
                     },
                     enabled = logs.isNotEmpty(),
                     shape = RoundedCornerShape(8.dp),
